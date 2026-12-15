@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Frontline AR</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,system-ui,sans-serif;overflow:hidden;touch-action:manipulation}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
+#ov{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#lobby,#end{position:fixed;inset:0;background:rgba(8,10,8,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;z-index:10}
+#end{display:none;background:rgba(0,0,0,.8)}
+h1{margin:0;font-size:34px;letter-spacing:3px;color:#9dff6a}
+h1 small{display:block;font-size:13px;color:#8a8;letter-spacing:2px}
+input{width:100%;max-width:300px;padding:14px;border-radius:10px;border:1px solid #3a4;background:#111;color:#fff;font-size:18px;text-align:center;text-transform:uppercase}
+button{font:inherit;border:0;border-radius:12px;padding:14px 22px;font-size:17px;font-weight:700;background:#9dff6a;color:#071;max-width:300px;width:100%}
+button.sec{background:#222;color:#cfc;border:1px solid #3a4}
+#msg{min-height:22px;color:#fc6;font-size:14px;max-width:320px}
+#hud{position:fixed;inset:0;display:none;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#top{position:absolute;top:calc(env(safe-area-inset-top) + 10px);left:12px;right:12px;display:flex;justify-content:space-between;gap:10px;font-weight:700;text-shadow:0 1px 3px #000}
+.bar{height:10px;border-radius:5px;background:#0008;overflow:hidden;width:140px;border:1px solid #fff4}
+.bar i{display:block;height:100%;width:100%;background:#7f4;transition:width .2s}
+#score{font-size:22px}
+#bottom{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 18px);left:0;right:0;display:flex;justify-content:space-between;align-items:flex-end;padding:0 22px}
+#fire{pointer-events:auto;width:104px;height:104px;border-radius:50%;background:#f33c;border:3px solid #fff;font-size:15px;color:#fff;padding:0}
+#fire:active{background:#f66}
+#reload{pointer-events:auto;width:76px;height:76px;border-radius:50%;background:#222c;border:2px solid #fff8;color:#fff;padding:0;font-size:13px}
+#ammo{font-size:28px;font-weight:800;text-shadow:0 1px 3px #000}
+#flash{position:fixed;inset:0;background:#f00;opacity:0;pointer-events:none;transition:opacity .35s}
+#muzzle{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .08s}
+#hitm{position:fixed;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;opacity:0;pointer-events:none;transition:opacity .15s}
+#status{position:absolute;top:40%;left:0;right:0;text-align:center;font-size:20px;text-shadow:0 1px 4px #000;pointer-events:none}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="ov"></canvas>
+<div id="flash"></div><div id="muzzle"></div>
+<svg id="hitm" viewBox="0 0 46 46" stroke="#fff" stroke-width="3"><path d="M6 6l12 12M40 6L28 18M6 40l12-12M40 40L28 28"/></svg>
+
+<div id="hud">
+  <div id="top">
+    <div><div id="me">TÚ</div><div class="bar"><i id="hp"></i></div></div>
+    <div id="score">0 – 0</div>
+    <div style="text-align:right"><div id="opp">RIVAL</div><div class="bar"><i id="ohp" style="background:#f55"></i></div></div>
+  </div>
+  <div id="status"></div>
+  <div id="bottom">
+    <button id="reload">RECARGAR</button>
+    <div id="ammo">12</div>
+    <button id="fire">DISPARAR</button>
+  </div>
+</div>
+
+<div id="lobby">
+  <h1>FRONTLINE<small>AR · 1 VS 1 EN LA VIDA REAL</small></h1>
+  <input id="nick" placeholder="Tu apodo" maxlength="12">
+  <input id="room" placeholder="Código de sala (4 letras)" maxlength="4">
+  <button id="join">ENTRAR / CREAR SALA</button>
+  <div id="msg"></div>
+  <button class="sec" id="how">Cómo se juega</button>
+</div>
+<div id="end"><h1 id="endt"></h1><button id="again">REVANCHA</button></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+// ====== CONFIG: pon aquí tu proyecto de Supabase (solo se usa Realtime, sin tablas) ======
+const SUPABASE_URL = "https://dpskuxccdqbrxolglvfn.supabase.co";
+const SUPABASE_KEY = "sb_publishable_X77hHsFdzi2BAINVfVjliA_VD8NqDS-";
+// =========================================================================================
+const WIN_KILLS = 5, DMG = 25, MAG = 12, FIRE_CD = 350, RELOAD_MS = 1500, RESPAWN_MS = 3000;
+const $ = id => document.getElementById(id);
+const myId = Math.random().toString(36).slice(2, 9);
+let nick = "", roomCode = "", sb, ch, model, oppId = null, oppNick = "RIVAL";
+let hp = 100, ohp = 100, ammo = MAG, kills = 0, deaths = 0;
+let alive = true, reloading = false, lastShot = 0, playing = false, targets = [], detecting = false, ended = false;
+const video = $("cam"), cv = $("ov"), cx = cv.getContext("2d");
+
+function msg(t) { $("msg").textContent = t || ""; }
+function status(t, ms) { $("status").textContent = t || ""; if (ms) setTimeout(() => { if ($("status").textContent === t) $("status").textContent = ""; }, ms); }
+function resize() { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; cx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); }
+addEventListener("resize", resize); resize();
+
+// ---------- audio ----------
+let actx;
+function beep(freq, dur, type = "square", vol = .15) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq; g.gain.value = vol;
+    g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+  } catch (e) {}
+}
+function shotSound() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const n = actx.sampleRate * .15, b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const s = actx.createBufferSource(), g = actx.createGain(); g.gain.value = .5;
+    s.buffer = b; s.connect(g); g.connect(actx.destination); s.start();
+  } catch (e) {}
+}
+
+// ---------- lobby ----------
+$("how").onclick = () => alert("1) Los dos abren esta app y entran con el MISMO código de sala.\n2) Apunta la mira (centro de pantalla) al cuerpo del rival y toca DISPARAR.\n3) Cada impacto quita 25 de vida. Primero a 5 bajas gana.\n\nJuega en un lugar seguro y despejado. No corras mirando la pantalla.");
+$("join").onclick = async () => {
+  nick = ($("nick").value.trim() || "JUGADOR").toUpperCase();
+  roomCode = $("room").value.trim().toUpperCase();
+  if (roomCode.length < 4) return msg("El código debe tener 4 letras.");
+  if (SUPABASE_URL.startsWith("PEGA")) return msg("Falta configurar Supabase en el código.");
+  $("join").disabled = true;
+  try {
+    msg("Pidiendo cámara…");
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    video.srcObject = stream; await video.play();
+    msg("Cargando detector (la primera vez tarda unos segundos)…");
+    model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+    msg("Conectando a la sala…");
+    await connect();
+  } catch (e) {
+    msg("Error: " + (e.message || e)); $("join").disabled = false;
+  }
+};
+
+function connect() {
+  return new Promise((resolve, reject) => {
+    sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    ch = sb.channel("frontline:" + roomCode, { config: { broadcast: { self: false }, presence: { key: myId } } });
+    ch.on("presence", { event: "sync" }, onPresence);
+    ch.on("broadcast", { event: "g" }, ({ payload }) => onMsg(payload));
+    ch.subscribe(async s => {
+      if (s === "SUBSCRIBED") { await ch.track({ nick, at: Date.now() }); resolve(); startUI(); }
+      if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") reject(new Error("No pude conectar con el servidor."));
+    });
+  });
+}
+function send(o) { ch && ch.send({ type: "broadcast", event: "g", payload: { ...o, from: myId } }); }
+
+function startUI() {
+  $("lobby").style.display = "none"; $("hud").style.display = "block";
+  $("me").textContent = nick; playing = true; status("Esperando rival… Código: " + roomCode);
+  updateHud(); loop();
+}
+function onPresence() {
+  const st = ch.presenceState();
+  const list = Object.entries(st).map(([k, v]) => ({ id: k, nick: v[0].nick, at: v[0].at })).sort((a, b) => a.at - b.at);
+  const idx = list.findIndex(p => p.id === myId);
+  if (idx >= 2) { status("Sala llena (solo 1 vs 1). Recarga la página y usa otro código."); playing = false; return; }
+  const other = list.slice(0, 2).find(p => p.id !== myId);
+  if (other && !oppId) { oppId = other.id; oppNick = other.nick; $("opp").textContent = oppNick; status("¡" + oppNick + " entró! Prepárate…", 2500); setTimeout(() => status("¡FUEGO!", 1200), 2500); }
+  if (!other && oppId) { oppId = null; status("El rival se desconectó. Esperando…"); }
+}
+
+// ---------- red ----------
+function onMsg(p) {
+  if (p.from === myId) return;
+  if (p.t === "hit" && p.to === myId && alive && !ended) {
+    hp = Math.max(0, hp - DMG); flash(); beep(120, .25, "sawtooth", .3); updateHud();
+    send({ t: "hp", hp });
+    if (hp <= 0) { alive = false; deaths++; send({ t: "dead", killer: p.from }); updateHud(); checkEnd(); if (!ended) { status("Te eliminaron. Reaparece en 3 s…"); setTimeout(respawn, RESPAWN_MS); } }
+  } else if (p.t === "hp") { ohp = p.hp; updateHud(); }
+  else if (p.t === "dead" && p.killer === myId) { kills++; ohp = 0; status("¡BAJA!", 1500); beep(880, .2, "sine", .3); updateHud(); checkEnd(); }
+  else if (p.t === "respawn") { ohp = 100; updateHud(); }
+  else if (p.t === "reset") resetMatch(false);
+}
+function respawn() { if (ended) return; hp = 100; alive = true; ammo = MAG; status(""); send({ t: "respawn" }); send({ t: "hp", hp }); updateHud(); }
+function checkEnd() {
+  if (kills >= WIN_KILLS || deaths >= WIN_KILLS) {
+    ended = true; $("endt").textContent = kills >= WIN_KILLS ? "¡GANASTE! " + kills + "–" + deaths : "PERDISTE " + kills + "–" + deaths;
+    $("end").style.display = "flex";
+  }
+}
+$("again").onclick = () => { send({ t: "reset" }); resetMatch(true); };
+function resetMatch() { hp = 100; ohp = 100; ammo = MAG; kills = 0; deaths = 0; alive = true; ended = false; reloading = false; $("end").style.display = "none"; status("¡Nueva partida!", 1500); updateHud(); }
+
+// ---------- combate ----------
+function updateHud() {
+  $("hp").style.width = hp + "%"; $("ohp").style.width = ohp + "%";
+  $("score").textContent = kills + " – " + deaths;
+  $("ammo").textContent = reloading ? "…" : ammo;
+}
+function flash() { const f = $("flash"); f.style.transition = "none"; f.style.opacity = .55; requestAnimationFrame(() => { f.style.transition = "opacity .5s"; f.style.opacity = 0; }); }
+function muzzle() { const m = $("muzzle"); m.style.transition = "none"; m.style.opacity = .35; requestAnimationFrame(() => { m.style.transition = "opacity .1s"; m.style.opacity = 0; }); }
+function hitMarker() { const h = $("hitm"); h.style.transition = "none"; h.style.opacity = 1; requestAnimationFrame(() => { h.style.transition = "opacity .3s"; h.style.opacity = 0; }); }
+
+function map() {
+  const vw = video.videoWidth, vh = video.videoHeight, W = innerWidth, H = innerHeight;
+  const s = Math.max(W / vw, H / vh); return { s, ox: (vw * s - W) / 2, oy: (vh * s - H) / 2 };
+}
+function onTarget(preds) {
+  const { s, ox, oy } = map(), cxp = (innerWidth / 2 + ox) / s, cyp = (innerHeight / 2 + oy) / s;
+  return preds.some(p => p.class === "person" && p.score > .5 && cxp >= p.bbox[0] && cxp <= p.bbox[0] + p.bbox[2] && cyp >= p.bbox[1] && cyp <= p.bbox[1] + p.bbox[3]);
+}
+async function detectNow() { try { return await model.detect(video, 5, .5); } catch (e) { return []; } }
+
+async function loop() {
+  if (!playing) return;
+  if (!detecting && video.readyState >= 2) { detecting = true; targets = await detectNow(); detecting = false; }
+  draw(); setTimeout(loop, 90);
+}
+function draw() {
+  const W = innerWidth, H = innerHeight; cx.clearRect(0, 0, W, H);
+  const { s, ox, oy } = map(); let on = false;
+  for (const p of targets) if (p.class === "person") {
+    const x = p.bbox[0] * s - ox, y = p.bbox[1] * s - oy, w = p.bbox[2] * s, h = p.bbox[3] * s;
+    const inside = W / 2 >= x && W / 2 <= x + w && H / 2 >= y && H / 2 <= y + h; if (inside) on = true;
+    cx.strokeStyle = inside ? "#f44" : "#ffffff55"; cx.lineWidth = inside ? 3 : 1.5; cx.strokeRect(x, y, w, h);
+  }
+  cx.strokeStyle = on ? "#f33" : "#9dff6a"; cx.lineWidth = 2.5; const c = [W / 2, H / 2], r = 22;
+  cx.beginPath(); cx.arc(c[0], c[1], r, 0, 7); cx.moveTo(c[0] - r - 12, c[1]); cx.lineTo(c[0] - 6, c[1]); cx.moveTo(c[0] + 6, c[1]); cx.lineTo(c[0] + r + 12, c[1]);
+  cx.moveTo(c[0], c[1] - r - 12); cx.lineTo(c[0], c[1] - 6); cx.moveTo(c[0], c[1] + 6); cx.lineTo(c[0], c[1] + r + 12); cx.stroke();
+}
+
+$("fire").addEventListener("touchstart", e => { e.preventDefault(); fire(); }, { passive: false });
+$("fire").onclick = fire;
+$("reload").onclick = reload;
+function reload() { if (reloading || ammo === MAG || !alive) return; reloading = true; updateHud(); beep(300, .15); setTimeout(() => { ammo = MAG; reloading = false; updateHud(); beep(500, .1); }, RELOAD_MS); }
+async function fire() {
+  const now = Date.now();
+  if (!playing || !alive || ended || reloading || !oppId || now - lastShot < FIRE_CD) return;
+  if (ammo <= 0) { beep(200, .08); return reload(); }
+  lastShot = now; ammo--; shotSound(); muzzle(); updateHud();
+  const preds = await detectNow(); targets = preds;
+  if (onTarget(preds)) { hitMarker(); send({ t: "hit", to: oppId }); }
+  if (ammo === 0) reload();
+}
+document.addEventListener("gesturestart", e => e.preventDefault());
+</script>
+</body>
+</html>
