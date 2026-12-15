@@ -107,6 +107,15 @@ function shotSound() {
   } catch (e) {}
 }
 
+// ---------- detector (se precarga al abrir la página) ----------
+async function loadModel() {
+  try { await tf.setBackend("webgl"); } catch (e) { await tf.setBackend("cpu"); }
+  await tf.ready();
+  return cocoSsd.load({ base: "lite_mobilenet_v2" });
+}
+let modelP = loadModel();
+modelP.catch(() => {});
+
 // ---------- lobby ----------
 $("how").onclick = () => alert("1) Los dos abren esta app y entran con el MISMO código de sala.\n2) Apunta la mira (centro de pantalla) al cuerpo del rival y toca DISPARAR.\n3) Cada impacto quita 25 de vida. Primero a 5 bajas gana.\n\nJuega en un lugar seguro y despejado. No corras mirando la pantalla.");
 $("join").onclick = async () => {
@@ -120,7 +129,10 @@ $("join").onclick = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream; await video.play();
     msg("Cargando detector (la primera vez tarda unos segundos)…");
-    model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+    const tm = new Promise((_, rj) => setTimeout(() => rj(new Error("El detector tardó más de 60 s. Revisa tu internet y vuelve a tocar ENTRAR.")), 60000));
+    try { model = await Promise.race([modelP, tm]); }
+    catch (er) { modelP = loadModel(); throw er; }
+    msg("Detector listo (" + tf.getBackend() + "). Conectando a la sala…");
     msg("Conectando a la sala…");
     await connect();
   } catch (e) {
